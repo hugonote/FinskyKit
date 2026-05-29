@@ -1,0 +1,139 @@
+syntax = "proto2";
+
+package playapi.proto.finsky;
+
+import "GSF.proto";
+
+message ResponseWrapper {
+  optional Payload payload = 1;
+  optional ServerCommands commands = 2;
+}
+
+message ServerCommands {
+  optional bool clear_cache = 1;
+  optional string display_error_message = 2;
+  optional string log_error_stacktrace = 3;
+}
+
+message Payload {
+  optional DetailsResponse details_response = 2;
+  optional TocResponse toc_response = 6;
+  optional BulkDetailsResponse bulk_details_response = 19;
+  optional DeliveryResponse delivery_response = 21;
+  optional AcceptTosResponse accept_tos_response = 22;
+  optional UploadDeviceConfigResponse upload_device_config_response = 28;
+}
+
+message TocResponse {
+  optional string tos_content = 3;
+  optional string tos_checkbox_text_marketing_emails = 6;
+  optional string tos_token = 7;
+  optional bool requires_upload_device_config = 11;
+  optional string cookie = 22;
+}
+
+message AcceptTosResponse {}
+
+message UploadDeviceConfigRequest {
+  optional playapi.proto.gsf.DeviceConfigurationProto device_configuration = 1;
+  optional string manufacturer = 2;
+  optional string gcm_registration_id = 3;
+  optional DataServiceSubscriber data_service_subscriber = 4;
+  optional ShortDescription short_description = 6;
+}
+
+message DataServiceSubscriber {}
+
+message ShortDescription {
+  optional string brand = 1;
+  optional string fingerprint = 3;
+  optional int32 user_count = 4;
+  optional string manufacturer = 5;
+}
+
+message UploadDeviceConfigResponse {
+  optional string upload_device_config_token = 1;
+}
+
+message DetailsResponse {
+  optional DocV2 doc_v2 = 4;
+}
+
+message BulkDetailsResponse {
+  repeated BulkDetailsEntry entry = 1;
+}
+
+message BulkDetailsRequest {
+  repeated BulkDetailsRequestEntry entry = 1;
+}
+
+message BulkDetailsRequestEntry {
+  optional string docid = 1;
+  optional bool include_details = 2;
+}
+
+message BulkDetailsEntry {
+  optional DocV2 doc = 1;
+}
+
+message DocV2 {
+  optional string docid = 1;
+  optional string backend_docid = 2;
+  optional DocumentDetails details = 4;
+}
+
+message DocumentDetails {
+  optional AppDetails app_details = 1;
+}
+
+message AppDetails {
+  optional string package_name = 1;
+  optional string version_string = 2;
+  optional int32 version_code = 3;
+  repeated FileMetadata file = 17;
+}
+
+message FileMetadata {
+  optional int32 file_type = 1;
+  optional int32 version_code = 2;
+}
+
+message DeliveryResponse {
+  optional int32 status = 1;
+  optional AndroidAppDeliveryData app_delivery_data = 2;
+}
+
+message AndroidAppDeliveryData {
+  optional int64 download_size = 1;
+  optional string signature = 2;
+  optional string download_url = 3;
+  repeated AppFileMetadata additional_file = 4;
+  repeated HTTPCookie download_auth_cookie = 5;
+  optional string gzipped_download_url = 13;
+  optional int64 gzipped_download_size = 14;
+  repeated SplitDeliveryData split_delivery_data = 15;
+}
+
+message AppFileMetadata {
+  optional int32 file_type = 1;
+  optional int32 version_code = 2;
+  optional int64 size = 3;
+  optional string download_url = 4;
+  optional int64 compressed_size = 6;
+  optional string compressed_download_url = 7;
+  optional string signature = 8;
+}
+
+message SplitDeliveryData {
+  optional string id = 1;
+  optional int64 download_size = 2;
+  optional int64 gzipped_download_size = 3;
+  optional string signature = 4;
+  optional string download_url = 5;
+  optional string gzipped_download_url = 6;
+}
+
+message HTTPCookie {
+  optional string name = 1;
+  optional string value = 2;
+}
