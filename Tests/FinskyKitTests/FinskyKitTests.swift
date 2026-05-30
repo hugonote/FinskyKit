@@ -683,7 +683,7 @@ final class FinskyKitTests: XCTestCase {
         }
     }
 
-    func testDeliveryStatusTwoReportsUnavailable() async throws {
+    func testDeliveryStatusTwoWithoutDeliveryDataReportsNoEntitlement() async throws {
         var delivery = Finsky_DFE_DeliveryResponse()
         delivery.status = 2
 
@@ -698,15 +698,9 @@ final class FinskyKitTests: XCTestCase {
                 from: wrapper.serializedData(),
                 packageName: "com.example.locked"
             )
-            XCTFail("Expected unavailable error.")
+            XCTFail("Expected noEntitlement error.")
         } catch let error as FinskyError {
-            XCTAssertEqual(
-                error,
-                .unavailable(
-                    packageName: "com.example.locked",
-                    message: "payload: deliveryResponse(status=2, hasAppDeliveryData=false, additionalFileVersionCodes=none)"
-                )
-            )
+            XCTAssertEqual(error, .noEntitlement(packageName: "com.example.locked"))
         }
     }
 

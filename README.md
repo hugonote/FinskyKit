@@ -461,6 +461,9 @@ Entitlement-related HTTP bodies are mapped to:
 - `notPurchased(packageName:)`
 - `noEntitlement(packageName:)`
 
+Delivery responses with status `2` and no app delivery data are mapped to
+`noEntitlement(packageName:)`.
+
 ---
 
 ## Limitations

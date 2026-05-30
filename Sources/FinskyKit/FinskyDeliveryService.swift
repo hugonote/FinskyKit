@@ -141,6 +141,9 @@ struct FinskyDeliveryService: Sendable {
             )
         }
         if let status = response.status, status != 1 {
+            if status == 2, response.appDeliveryData == nil {
+                throw FinskyError.noEntitlement(packageName: packageName)
+            }
             throw FinskyError.unavailable(
                 packageName: packageName,
                 message: "\(wrapper.finskyDiagnosticSummary)"
