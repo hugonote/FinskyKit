@@ -68,7 +68,7 @@ was loaded from a stale cache.
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/hugonote/FinskyKit.git", branch: "main")
+  .package(url: "https://github.com/hugonote/FinskyKit.git", from: "0.1.0")
 ]
 ```
 
