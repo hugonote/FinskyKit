@@ -109,10 +109,15 @@ extension FinskyHTTPTransport {
 
 final class URLSessionFinskyHTTPTransport: FinskyHTTPTransport, @unchecked Sendable {
     private let session: URLSession
+    private let downloadConfiguration: URLSessionConfiguration
     private let maxErrorBodyBytes = 64 * 1024
 
-    init(session: URLSession = URLSession(configuration: .finskyNoCache)) {
+    init(
+        session: URLSession = URLSession(configuration: .finskyNoCache),
+        downloadConfiguration: URLSessionConfiguration = .finskyNoCache
+    ) {
         self.session = session
+        self.downloadConfiguration = downloadConfiguration
     }
 
     func send(_ request: FinskyHTTPRequest) async throws -> FinskyHTTPResponse {
@@ -146,6 +151,7 @@ final class URLSessionFinskyHTTPTransport: FinskyHTTPTransport, @unchecked Senda
             .appendingPathComponent(".\(outputURL.lastPathComponent).\(UUID().uuidString).download", isDirectory: false)
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
         let maxErrorBodyBytes = maxErrorBodyBytes
+        let downloadConfiguration = downloadConfiguration
         func attempt(_ urlRequest: URLRequest) async throws -> FinskyDataDownload {
             let delegate = FinskyDataDownloadDelegate(
                 temporaryURL: temporaryURL,
@@ -159,7 +165,7 @@ final class URLSessionFinskyHTTPTransport: FinskyHTTPTransport, @unchecked Senda
             delegateQueue.maxConcurrentOperationCount = 1
             delegateQueue.qualityOfService = .utility
             let downloadSession = URLSession(
-                configuration: .finskyNoCache,
+                configuration: downloadConfiguration,
                 delegate: delegate,
                 delegateQueue: delegateQueue
             )

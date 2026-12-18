@@ -39,20 +39,26 @@ final class URLSessionFinskyHTTPTransportTests: XCTestCase {
 
     func testDownloadSwitchesToTheOtherCacheServerWhenTheFirstNeverAnswers() async throws {
         let body = body
-        let server = try await LocalHTTPServer { request, port in
-            if request.hasPrefix("GET /start") {
+        let server = try await LocalHTTPServer { request, _ in
+            if request.hasPrefix("GET http://play.googleapis.com/start ") {
                 return httpResponse(
                     "302 Found",
-                    headers: ["Location": "http://rr1---sn-aaa.localhost:\(port)/cache?mn=sn-aaa,sn-bbb"]
+                    headers: ["Location": "http://rr1---sn-aaa.gvt1.com/cache?mn=sn-aaa,sn-bbb"]
                 )
             }
-            return request.contains("sn-bbb.localhost") ? httpResponse("200 OK", body: body) : nil
+            return request.contains("rr1---sn-bbb.gvt1.com") ? httpResponse("200 OK", body: body) : nil
         }
         defer { server.stop() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [
+            "HTTPEnable": 1,
+            "HTTPProxy": "127.0.0.1",
+            "HTTPPort": Int(server.port)
+        ]
         let outputURL = try temporaryDirectory().appendingPathComponent("game.apk", isDirectory: false)
 
-        let response = try await URLSessionFinskyHTTPTransport().download(
-            FinskyHTTPRequest(method: .get, url: server.url("/start")),
+        let response = try await URLSessionFinskyHTTPTransport(downloadConfiguration: configuration).download(
+            FinskyHTTPRequest(method: .get, url: URL(string: "http://play.googleapis.com/start")!),
             to: outputURL,
             progress: { _, _ in }
         )
@@ -84,7 +90,7 @@ private final class LocalHTTPServer: @unchecked Sendable {
     typealias Responder = @Sendable (_ request: String, _ port: UInt16) -> Data?
 
     private let listener: NWListener
-    private let port: UInt16
+    let port: UInt16
 
     init(respond: @escaping Responder) async throws {
         let parameters = NWParameters.tcp
