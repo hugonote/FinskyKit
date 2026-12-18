@@ -57,14 +57,13 @@ struct FinskyCheckinService: Sendable {
             body: body
         )
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(statusCode: response.statusCode, body: response.utf8Body)
+        try FinskyError.throwIfNeeded(response)
 
         guard !response.body.isEmpty else {
             throw FinskyError.invalidResponse("Checkin response was empty.")
         }
 
-        let responseBody = try response.body.finskyDecompressedIfGzipped()
-        let checkedIn = try Finsky_GSF_AndroidCheckinResponse(serializedBytes: responseBody)
+        let checkedIn = try Finsky_GSF_AndroidCheckinResponse(finskyBody: response.body)
         guard checkedIn.androidID != nil, checkedIn.securityToken != nil else {
             throw FinskyError.invalidResponse("Checkin response did not contain androidId/securityToken.")
         }

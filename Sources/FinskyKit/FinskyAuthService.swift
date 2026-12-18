@@ -47,7 +47,7 @@ struct FinskyAuthService: Sendable {
             body: body
         )
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(statusCode: response.statusCode, body: response.utf8Body)
+        try FinskyError.throwIfNeeded(response)
 
         let fields = try parseAuthResponse(response.body)
         guard let masterToken = fields["Token"], !masterToken.isEmpty else {
@@ -119,7 +119,7 @@ struct FinskyAuthService: Sendable {
             body: body
         )
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(statusCode: response.statusCode, body: response.utf8Body)
+        try FinskyError.throwIfNeeded(response)
 
         let fields = try parseAuthResponse(response.body)
         guard let auth = fields["Auth"], !auth.isEmpty else {

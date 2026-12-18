@@ -55,6 +55,15 @@ struct FinskyHTTPResponse: Sendable, Equatable {
         self.bytesReceived = bytesReceived
     }
 
+    var errorMessage: String? {
+        guard let data = try? body.finskyDecompressedIfGzipped() else { return nil }
+        if let wrapper = try? Finsky_DFE_ResponseWrapper(serializedBytes: data),
+           let message = wrapper.commands?.displayErrorMessage, !message.isEmpty {
+            return message
+        }
+        return data.isEmpty ? nil : String(data: data, encoding: .utf8)
+    }
+
     var utf8Body: String? {
         guard !body.isEmpty else {
             return nil
@@ -135,31 +144,36 @@ final class URLSessionFinskyHTTPTransport: FinskyHTTPTransport, @unchecked Senda
         let temporaryURL = outputURL
             .deletingLastPathComponent()
             .appendingPathComponent(".\(outputURL.lastPathComponent).\(UUID().uuidString).download", isDirectory: false)
-        let delegate = FinskyDataDownloadDelegate(
-            temporaryURL: temporaryURL,
-            maxErrorBodyBytes: maxErrorBodyBytes,
-            progress: { received, expected in
-                reporter.update(bytesReceived: received, totalBytesExpected: expected)
-            }
-        )
-        let delegateQueue = OperationQueue()
-        delegateQueue.name = "FinskyKit.DownloadDelegate"
-        delegateQueue.maxConcurrentOperationCount = 1
-        delegateQueue.qualityOfService = .utility
-        let downloadSession = URLSession(
-            configuration: .finskyNoCache,
-            delegate: delegate,
-            delegateQueue: delegateQueue
-        )
-        defer {
-            downloadSession.invalidateAndCancel()
-            try? FileManager.default.removeItem(at: temporaryURL)
+        defer { try? FileManager.default.removeItem(at: temporaryURL) }
+        let maxErrorBodyBytes = maxErrorBodyBytes
+        func attempt(_ urlRequest: URLRequest) async throws -> FinskyDataDownload {
+            let delegate = FinskyDataDownloadDelegate(
+                temporaryURL: temporaryURL,
+                maxErrorBodyBytes: maxErrorBodyBytes,
+                progress: { received, expected in
+                    reporter.update(bytesReceived: received, totalBytesExpected: expected)
+                }
+            )
+            let delegateQueue = OperationQueue()
+            delegateQueue.name = "FinskyKit.DownloadDelegate"
+            delegateQueue.maxConcurrentOperationCount = 1
+            delegateQueue.qualityOfService = .utility
+            let downloadSession = URLSession(
+                configuration: .finskyNoCache,
+                delegate: delegate,
+                delegateQueue: delegateQueue
+            )
+            defer { downloadSession.invalidateAndCancel() }
+            return try await delegate.download(request: urlRequest, session: downloadSession)
         }
 
-        let download = try await delegate.download(
-            request: request.urlRequest(),
-            session: downloadSession
-        )
+        let download: FinskyDataDownload
+        do {
+            download = try await attempt(request.urlRequest())
+        } catch let unanswered as FinskyUnansweredCacheServer {
+            try Task.checkCancellation()
+            download = try await attempt(unanswered.request)
+        }
         let isSuccess = (200..<300).contains(download.response.statusCode)
         reporter.update(bytesReceived: download.bytesReceived, totalBytesExpected: download.expectedBytes)
 
@@ -234,6 +248,25 @@ private final class FinskyDownloadProgressReporter: @unchecked Sendable {
     }
 }
 
+private struct FinskyUnansweredCacheServer: Error {
+    let request: URLRequest
+}
+
+extension URL {
+    var finskyFallbackCacheServerURL: URL? {
+        guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false),
+              let host = components.host,
+              let servers = components.queryItems?.first(where: { $0.name == "mn" })?.value?.split(separator: ","),
+              let current = servers.first(where: { host.contains("---\($0).") }),
+              let fallback = servers.first(where: { $0 != current }),
+              [current, fallback].allSatisfy({ $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } }) else {
+            return nil
+        }
+        components.host = host.replacingOccurrences(of: "---\(current).", with: "---\(fallback).")
+        return components.url
+    }
+}
+
 private struct FinskyDataDownload: Sendable {
     var response: HTTPURLResponse
     var bytesReceived: Int64
@@ -254,6 +287,7 @@ private final class FinskyDataDownloadDelegate: NSObject, URLSessionDataDelegate
     private var expectedBytes: Int64?
     private var errorBody = Data()
     private var storedError: Error?
+    private var redirectTarget: URLRequest?
 
     init(
         temporaryURL: URL,
@@ -375,6 +409,36 @@ private final class FinskyDataDownloadDelegate: NSObject, URLSessionDataDelegate
             expectedBytes: expectedBytes,
             errorBody: errorBody
         ))
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        lock.lock()
+        redirectTarget = request
+        lock.unlock()
+        completionHandler(request)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.switchServerIfUnanswered(for: request.url)
+        }
+    }
+
+    private func switchServerIfUnanswered(for url: URL?) {
+        lock.lock()
+        var task: URLSessionDataTask?
+        if response == nil, storedError == nil, continuation != nil,
+           var retry = redirectTarget, retry.url == url,
+           let fallbackURL = url?.finskyFallbackCacheServerURL {
+            retry.url = fallbackURL
+            storedError = FinskyUnansweredCacheServer(request: retry)
+            task = dataTask
+        }
+        lock.unlock()
+        task?.cancel()
     }
 
     private func storeError(_ error: Error) {

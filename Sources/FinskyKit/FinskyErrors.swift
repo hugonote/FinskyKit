@@ -41,22 +41,23 @@ extension FinskyError: LocalizedError {
 }
 
 extension FinskyError {
-    static func throwIfNeeded(
-        statusCode: Int,
-        body: String?,
-        packageName: String? = nil
-    ) throws {
-        guard !(200..<300).contains(statusCode) else {
+    public var isServerRetrievalFailure: Bool {
+        localizedDescription.localizedCaseInsensitiveContains("DF-DFERH-01")
+    }
+
+    static func throwIfNeeded(_ response: FinskyHTTPResponse, packageName: String? = nil) throws {
+        guard !(200..<300).contains(response.statusCode) else {
             return
         }
 
+        let body = response.errorMessage
         if let packageName,
            let body,
            let entitlement = entitlementError(in: body, packageName: packageName) {
             throw entitlement
         }
 
-        throw FinskyError.httpStatus(code: statusCode, body: body)
+        throw FinskyError.httpStatus(code: response.statusCode, body: body.map { String($0.prefix(200)) })
     }
 
     static func entitlementError(in body: String, packageName: String) -> FinskyError? {

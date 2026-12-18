@@ -113,11 +113,7 @@ struct FinskyDeliveryService: Sendable {
         )
 
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(
-            statusCode: response.statusCode,
-            body: response.utf8Body,
-            packageName: packageName
-        )
+        try FinskyError.throwIfNeeded(response, packageName: packageName)
 
         return try FinskyDeliveryService.parseDelivery(
             from: response.body,
@@ -134,7 +130,7 @@ struct FinskyDeliveryService: Sendable {
             throw entitlementError
         }
 
-        let wrapper = try Finsky_DFE_ResponseWrapper(serializedBytes: data.finskyDecompressedIfGzipped())
+        let wrapper = try Finsky_DFE_ResponseWrapper(finskyBody: data)
         guard let response = wrapper.payload?.deliveryResponse else {
             throw FinskyError.invalidResponse(
                 "Finsky response did not contain deliveryResponse. \(wrapper.finskyDiagnosticSummary)"
@@ -190,7 +186,7 @@ struct FinskyDeliveryService: Sendable {
                 splitName: nil,
                 downloadURL: baseDownload.url,
                 sizeBytes: baseDownload.sizeBytes,
-                sha256: deliveryData.signature.isEmpty ? nil : deliveryData.signature,
+                sha256: deliveryData.sha256.isEmpty ? nil : deliveryData.sha256,
                 downloadAuthCookie: cookie,
                 isGzipped: baseDownload.isGzipped
             ))
@@ -210,7 +206,7 @@ struct FinskyDeliveryService: Sendable {
                 splitName: split.id.isEmpty ? nil : split.id,
                 downloadURL: splitDownload.url,
                 sizeBytes: splitDownload.sizeBytes,
-                sha256: split.signature.isEmpty ? nil : split.signature,
+                sha256: split.sha256.isEmpty ? nil : split.sha256,
                 downloadAuthCookie: cookie,
                 isGzipped: splitDownload.isGzipped
             ))

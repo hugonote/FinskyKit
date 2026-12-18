@@ -629,6 +629,7 @@ struct Finsky_DFE_AndroidAppDeliveryData: Sendable, Equatable {
     var gzippedDownloadURL: String = ""
     var gzippedDownloadSize: Int64?
     var splitDeliveryData: [Finsky_DFE_SplitDeliveryData] = []
+    var sha256: String = ""
     var unknownFields = SwiftProtobuf.UnknownStorage()
 
     init() {}
@@ -649,6 +650,7 @@ extension Finsky_DFE_AndroidAppDeliveryData: SwiftProtobuf.Message, SwiftProtobu
             case 13: try decoder.decodeSingularStringField(value: &gzippedDownloadURL)
             case 14: try decoder.decodeSingularInt64Field(value: &gzippedDownloadSize)
             case 15: try decoder.decodeRepeatedMessageField(value: &splitDeliveryData)
+            case 19: try decoder.decodeSingularStringField(value: &sha256)
             default: break
             }
         }
@@ -663,6 +665,7 @@ extension Finsky_DFE_AndroidAppDeliveryData: SwiftProtobuf.Message, SwiftProtobu
         if !gzippedDownloadURL.isEmpty { try visitor.visitSingularStringField(value: gzippedDownloadURL, fieldNumber: 13) }
         if let gzippedDownloadSize { try visitor.visitSingularInt64Field(value: gzippedDownloadSize, fieldNumber: 14) }
         if !splitDeliveryData.isEmpty { try visitor.visitRepeatedMessageField(value: splitDeliveryData, fieldNumber: 15) }
+        if !sha256.isEmpty { try visitor.visitSingularStringField(value: sha256, fieldNumber: 19) }
         try unknownFields.traverse(visitor: &visitor)
     }
 }
@@ -720,6 +723,7 @@ struct Finsky_DFE_SplitDeliveryData: Sendable, Equatable {
     var signature: String = ""
     var downloadURL: String = ""
     var gzippedDownloadURL: String = ""
+    var sha256: String = ""
     var unknownFields = SwiftProtobuf.UnknownStorage()
 
     init() {}
@@ -738,6 +742,7 @@ extension Finsky_DFE_SplitDeliveryData: SwiftProtobuf.Message, SwiftProtobuf._Me
             case 4: try decoder.decodeSingularStringField(value: &signature)
             case 5: try decoder.decodeSingularStringField(value: &downloadURL)
             case 6: try decoder.decodeSingularStringField(value: &gzippedDownloadURL)
+            case 9: try decoder.decodeSingularStringField(value: &sha256)
             default: break
             }
         }
@@ -750,6 +755,7 @@ extension Finsky_DFE_SplitDeliveryData: SwiftProtobuf.Message, SwiftProtobuf._Me
         if !signature.isEmpty { try visitor.visitSingularStringField(value: signature, fieldNumber: 4) }
         if !downloadURL.isEmpty { try visitor.visitSingularStringField(value: downloadURL, fieldNumber: 5) }
         if !gzippedDownloadURL.isEmpty { try visitor.visitSingularStringField(value: gzippedDownloadURL, fieldNumber: 6) }
+        if !sha256.isEmpty { try visitor.visitSingularStringField(value: sha256, fieldNumber: 9) }
         try unknownFields.traverse(visitor: &visitor)
     }
 }

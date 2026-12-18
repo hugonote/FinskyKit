@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct FinskyDownloader: Sendable {
@@ -29,40 +30,39 @@ struct FinskyDownloader: Sendable {
         var apks: [FinskyAPK] = []
         let progressMetrics = FinskyDownloadProgressMetrics()
         var unnamedSplitCount = 0
-        var stagedFiles: [(temporaryURL: URL, finalURL: URL, apk: FinskyAPK)] = []
-        var temporaryURLs: [URL] = []
+        var replacements: [(staged: URL, final: URL)] = []
+        defer {
+            for item in replacements {
+                try? FileManager.default.removeItem(at: item.staged)
+            }
+        }
 
-        do {
-            for (index, file) in files.enumerated() {
-                let unnamedSplitIndex: Int?
-                if file.needsUnnamedSplitIndex {
-                    unnamedSplitIndex = unnamedSplitCount
-                    unnamedSplitCount += 1
-                } else {
-                    unnamedSplitIndex = nil
-                }
-                let fileName = file.outputFileName(
-                    packageName: packageName,
-                    versionCode: versionCode,
-                    unnamedSplitIndex: unnamedSplitIndex
-                )
-                let outputURL = outputDirectory.appendingPathComponent(fileName, isDirectory: false)
-                let stagedURL = outputDirectory.appendingPathComponent(
-                    ".\(fileName).\(UUID().uuidString).staged",
-                    isDirectory: false
-                )
-                let downloadURL = file.isGzipped
-                    ? outputDirectory.appendingPathComponent(".\(fileName).\(UUID().uuidString).gz", isDirectory: false)
-                    : stagedURL
-                temporaryURLs.append(downloadURL)
-                if file.isGzipped {
-                    temporaryURLs.append(stagedURL)
-                }
-                let completedBeforeFile = completedBytes
-
-                let cleanupCurrentTemps: () -> Void = {
-                    try? FileManager.default.removeItem(at: downloadURL)
-                    try? FileManager.default.removeItem(at: stagedURL)
+        for (index, file) in files.enumerated() {
+            try Task.checkCancellation()
+            let unnamedSplitIndex: Int?
+            if file.needsUnnamedSplitIndex {
+                unnamedSplitIndex = unnamedSplitCount
+                unnamedSplitCount += 1
+            } else {
+                unnamedSplitIndex = nil
+            }
+            let fileName = file.outputFileName(
+                packageName: packageName,
+                versionCode: versionCode,
+                unnamedSplitIndex: unnamedSplitIndex
+            )
+            let outputURL = outputDirectory.appendingPathComponent(fileName, isDirectory: false)
+            let completedBeforeFile = completedBytes
+            let fileSize: Int64
+            if let cached = try file.verifiedSize(at: outputURL) {
+                fileSize = cached
+            } else {
+                let stagedURL = outputDirectory.appendingPathComponent(".\(fileName).\(UUID().uuidString).staged")
+                let downloadURL = file.isGzipped ? stagedURL.appendingPathExtension("gz") : stagedURL
+                var pendingReplacement = false
+                defer {
+                    if file.isGzipped { try? FileManager.default.removeItem(at: downloadURL) }
+                    if !pendingReplacement { try? FileManager.default.removeItem(at: stagedURL) }
                 }
 
                 let request = FinskyHTTPRequest(
@@ -80,86 +80,61 @@ struct FinskyDownloader: Sendable {
                     totalFiles: files.count
                 )))
 
-                let response: FinskyHTTPResponse
-                do {
-                    response = try await transport.download(request, to: downloadURL) { received, expected in
-                        let current = max(received, 0)
-                        progress(progressMetrics.annotate(FinskyDownloadProgress(
-                            packageName: packageName,
-                            fileName: fileName,
-                            bytesReceived: current,
-                            totalBytesReceived: completedBeforeFile + current,
-                            totalBytesExpected: knownTotalExpected ?? expected.map { completedBeforeFile + $0 },
-                            completedFiles: index,
-                            totalFiles: files.count
-                        )))
-                    }
-                } catch {
-                    cleanupCurrentTemps()
-                    throw error
+                let response = try await transport.download(request, to: downloadURL) { received, expected in
+                    let current = max(received, 0)
+                    progress(progressMetrics.annotate(FinskyDownloadProgress(
+                        packageName: packageName,
+                        fileName: fileName,
+                        bytesReceived: current,
+                        totalBytesReceived: completedBeforeFile + current,
+                        totalBytesExpected: knownTotalExpected ?? expected.map { completedBeforeFile + $0 },
+                        completedFiles: index,
+                        totalFiles: files.count
+                    )))
                 }
-
-                do {
-                    try FinskyError.throwIfNeeded(
-                        statusCode: response.statusCode,
-                        body: response.utf8Body,
-                        packageName: packageName
-                    )
-                } catch {
-                    cleanupCurrentTemps()
-                    throw error
+                try FinskyError.throwIfNeeded(response, packageName: packageName)
+                try Task.checkCancellation()
+                fileSize = file.isGzipped
+                    ? try FinskyGzip.decompressFile(at: downloadURL, to: stagedURL)
+                    : try FileManager.default.finskyFileSize(at: stagedURL)
+                if file.sha256 != nil, try file.verifiedSize(at: stagedURL) == nil {
+                    throw FinskyError.invalidResponse("Downloaded \(fileName) does not match its SHA-256.")
                 }
-
-                let fileSize: Int64
-                do {
-                    if file.isGzipped {
-                        fileSize = try FinskyGzip.decompressFile(at: downloadURL, to: stagedURL)
-                    } else {
-                        fileSize = try FileManager.default.finskyFileSize(at: stagedURL)
-                    }
-                } catch {
-                    cleanupCurrentTemps()
-                    throw error
+                try Task.checkCancellation()
+                if FileManager.default.fileExists(atPath: outputURL.path) {
+                    replacements.append((stagedURL, outputURL))
+                    pendingReplacement = true
+                } else {
+                    try FileManager.default.moveItem(at: stagedURL, to: outputURL)
                 }
-                if file.isGzipped {
-                    try? FileManager.default.removeItem(at: downloadURL)
-                }
-
-                let receivedBytes = file.sizeBytes ?? response.bytesReceived ?? fileSize
-                completedBytes += receivedBytes
-                progress(progressMetrics.annotate(FinskyDownloadProgress(
-                    packageName: packageName,
-                    fileName: fileName,
-                    bytesReceived: receivedBytes,
-                    totalBytesReceived: completedBytes,
-                    totalBytesExpected: knownTotalExpected,
-                    completedFiles: index + 1,
-                    totalFiles: files.count
-                )))
-
-                let apk = FinskyAPK(
-                    kind: file.kind,
-                    splitName: file.splitName,
-                    fileName: fileName,
-                    fileURL: outputURL,
-                    sizeBytes: fileSize,
-                    sha256: file.sha256
-                )
-                stagedFiles.append((temporaryURL: stagedURL, finalURL: outputURL, apk: apk))
             }
 
-            for stagedFile in stagedFiles {
-                try? FileManager.default.removeItem(at: stagedFile.finalURL)
-                try FileManager.default.moveItem(at: stagedFile.temporaryURL, to: stagedFile.finalURL)
-                apks.append(stagedFile.apk)
-            }
-        } catch {
-            for url in temporaryURLs {
-                try? FileManager.default.removeItem(at: url)
-            }
-            throw error
+            let receivedBytes = file.sizeBytes ?? fileSize
+            completedBytes += receivedBytes
+            progress(progressMetrics.annotate(FinskyDownloadProgress(
+                packageName: packageName,
+                fileName: fileName,
+                bytesReceived: receivedBytes,
+                totalBytesReceived: completedBytes,
+                totalBytesExpected: knownTotalExpected,
+                completedFiles: index + 1,
+                totalFiles: files.count
+            )))
+
+            let apk = FinskyAPK(
+                kind: file.kind,
+                splitName: file.splitName,
+                fileName: fileName,
+                fileURL: outputURL,
+                sizeBytes: fileSize,
+                sha256: file.sha256
+            )
+            apks.append(apk)
         }
 
+        for item in replacements {
+            _ = try FileManager.default.replaceItemAt(item.final, withItemAt: item.staged)
+        }
         return apks
     }
 
@@ -172,6 +147,27 @@ struct FinskyDownloader: Sendable {
             headers["Cookie"] = downloadAuthCookie.headerValue
         }
         return headers
+    }
+}
+
+private extension FinskyDeliveryFile {
+    func verifiedSize(at url: URL) throws -> Int64? {
+        guard let sha256,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = (attributes[.size] as? NSNumber)?.int64Value else { return nil }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: chunk)
+        }
+        let encoded = Data(hash.finalize()).base64EncodedString()
+        let expected = sha256.replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "="))
+        return encoded.replacingOccurrences(of: "=", with: "") == expected ? size : nil
     }
 }
 

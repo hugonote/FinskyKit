@@ -26,11 +26,7 @@ struct FinskyAPIService: Sendable {
         )
 
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(
-            statusCode: response.statusCode,
-            body: response.utf8Body,
-            packageName: packageName
-        )
+        try FinskyError.throwIfNeeded(response, packageName: packageName)
 
         do {
             return try FinskyAPIService.parseVersion(
@@ -82,11 +78,7 @@ struct FinskyAPIService: Sendable {
         )
 
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(
-            statusCode: response.statusCode,
-            body: response.utf8Body,
-            packageName: packageName
-        )
+        try FinskyError.throwIfNeeded(response, packageName: packageName)
         return try FinskyAPIService.parseVersion(
             from: response.body,
             packageName: packageName,
@@ -111,13 +103,9 @@ struct FinskyAPIService: Sendable {
         )
 
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(
-            statusCode: response.statusCode,
-            body: response.utf8Body,
-            packageName: packageName
-        )
+        try FinskyError.throwIfNeeded(response, packageName: packageName)
 
-        let wrapper = try Finsky_DFE_ResponseWrapper(serializedBytes: response.body.finskyDecompressedIfGzipped())
+        let wrapper = try Finsky_DFE_ResponseWrapper(finskyBody: response.body)
         guard let deliveryData = wrapper.payload?.deliveryResponse?.appDeliveryData,
               let versionCode = deliveryData.additionalFile.compactMap(\.versionCode).max() else {
             throw FinskyError.invalidResponse(
@@ -137,7 +125,7 @@ struct FinskyAPIService: Sendable {
         packageName: String,
         abi: String
     ) throws -> FinskyVersion {
-        let wrapper = try Finsky_DFE_ResponseWrapper(serializedBytes: data.finskyDecompressedIfGzipped())
+        let wrapper = try Finsky_DFE_ResponseWrapper(finskyBody: data)
         if let parsed = version(from: wrapper.payload?.detailsResponse?.docV2, fallbackPackageName: packageName, abi: abi) {
             return parsed
         }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import FinskyKit
@@ -539,6 +540,7 @@ final class FinskyKitTests: XCTestCase {
             Data("split".utf8)
         )
 
+        XCTAssertEqual(apks.map(\.sha256), [sha256Base64URL("base"), sha256Base64URL("split")])
         let requests = await transport.recordedRequests()
         XCTAssertEqual(requests.first?.queryValue("vc"), "840626000")
         XCTAssertNil(requests.first?.queryValue("abi"))
@@ -642,6 +644,190 @@ final class FinskyKitTests: XCTestCase {
                 .appendingPathComponent("com.mojang.minecraftpe-840626000-split-config.arm64_v8a.apk")
                 .path
         ))
+    }
+
+    func testDownloadFailureKeepsFilesThatFinished() async throws {
+        let transport = MockHTTPTransport()
+        await transport.enqueueDownload(FinskyHTTPResponse(statusCode: 200, body: Data("new-base".utf8)))
+        await transport.enqueueDownload(FinskyHTTPResponse(statusCode: 503, body: Data("try later".utf8)))
+
+        let directory = try temporaryDirectory()
+        let existingBaseURL = directory.appendingPathComponent(
+            "com.mojang.minecraftpe-840626000-base.apk",
+            isDirectory: false
+        )
+
+        let files = [
+            FinskyDeliveryFile(
+                kind: .base,
+                splitName: nil,
+                downloadURL: URL(string: "https://download.test/base.apk")!
+            ),
+            FinskyDeliveryFile(
+                kind: .split,
+                splitName: "config.arm64_v8a",
+                downloadURL: URL(string: "https://download.test/split.apk")!
+            )
+        ]
+
+        do {
+            _ = try await FinskyDownloader(transport: transport).download(
+                packageName: "com.mojang.minecraftpe",
+                versionCode: 840626000,
+                files: files,
+                outputDirectory: directory,
+                device: .fixture,
+                progress: { _ in }
+            )
+            XCTFail("Expected HTTP 503 failure.")
+        } catch let error as FinskyError {
+            XCTAssertEqual(error, .httpStatus(code: 503, body: "try later"))
+        }
+
+        XCTAssertEqual(try Data(contentsOf: existingBaseURL), Data("new-base".utf8))
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: directory.path),
+            ["com.mojang.minecraftpe-840626000-base.apk"]
+        )
+    }
+
+    func testDownloadReusesCompleteFileFromEarlierAttempt() async throws {
+        let transport = MockHTTPTransport()
+        await transport.enqueueDownload(FinskyHTTPResponse(statusCode: 200, body: Data("split".utf8)))
+
+        let directory = try temporaryDirectory()
+        let existingBaseURL = directory.appendingPathComponent("com.mojang.minecraftpe-840626000-base.apk")
+        try Data("base".utf8).write(to: existingBaseURL)
+        try Data("spl".utf8).write(
+            to: directory.appendingPathComponent("com.mojang.minecraftpe-840626000-split-config.arm64_v8a.apk")
+        )
+
+        let progressBox = ProgressBox()
+        let apks = try await FinskyDownloader(transport: transport).download(
+            packageName: "com.mojang.minecraftpe",
+            versionCode: 840626000,
+            files: [
+                FinskyDeliveryFile(
+                    kind: .base,
+                    splitName: nil,
+                    downloadURL: URL(string: "https://download.test/base.apk")!,
+                    sizeBytes: 4,
+                    sha256: sha256Base64URL("base")
+                ),
+                FinskyDeliveryFile(
+                    kind: .split,
+                    splitName: "config.arm64_v8a",
+                    downloadURL: URL(string: "https://download.test/split.apk")!,
+                    sizeBytes: 5
+                )
+            ],
+            outputDirectory: directory,
+            device: .fixture,
+            progress: { progressBox.append($0) }
+        )
+
+        let requests = await transport.recordedRequests()
+        XCTAssertEqual(requests.map(\.url.absoluteString), ["https://download.test/split.apk"])
+        XCTAssertEqual(try Data(contentsOf: apks[0].fileURL), Data("base".utf8))
+        XCTAssertEqual(try Data(contentsOf: apks[1].fileURL), Data("split".utf8))
+        XCTAssertEqual(progressBox.values.last?.totalBytesReceived, 9)
+        XCTAssertEqual(progressBox.values.last?.totalBytesExpected, 9)
+    }
+
+    func testDownloadRejectsAndRefetchesFilesThatDoNotMatchTheirSHA256() async throws {
+        let directory = try temporaryDirectory()
+        let finalURL = directory.appendingPathComponent("com.mojang.minecraftpe-840626000-base.apk")
+        let file = FinskyDeliveryFile(
+            kind: .base,
+            splitName: nil,
+            downloadURL: URL(string: "https://download.test/base.apk")!,
+            sizeBytes: 4,
+            sha256: sha256Base64URL("base")
+        )
+        func download(serving body: String) async throws -> [FinskyAPK] {
+            let transport = MockHTTPTransport()
+            await transport.enqueueDownload(FinskyHTTPResponse(statusCode: 200, body: Data(body.utf8)))
+            return try await FinskyDownloader(transport: transport).download(
+                packageName: "com.mojang.minecraftpe",
+                versionCode: 840626000,
+                files: [file],
+                outputDirectory: directory,
+                device: .fixture,
+                progress: { _ in }
+            )
+        }
+
+        do {
+            _ = try await download(serving: "evil")
+            XCTFail("A damaged download must fail.")
+        } catch let error as FinskyError {
+            guard case .invalidResponse = error else {
+                return XCTFail("\(error)")
+            }
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+
+        try Data("evil".utf8).write(to: finalURL)
+        _ = try await download(serving: "base")
+        XCTAssertEqual(try Data(contentsOf: finalURL), Data("base".utf8))
+    }
+
+    func testHTTPErrorCarriesTheServersOwnMessage() throws {
+        XCTAssertThrowsError(
+            try FinskyError.throwIfNeeded(FinskyHTTPResponse(statusCode: 404, body: try serverErrorResponse("Item not found.")))
+        ) { XCTAssertEqual($0 as? FinskyError, .httpStatus(code: 404, body: "Item not found.")) }
+
+        let page = String(repeating: "x", count: 5_000)
+        XCTAssertThrowsError(
+            try FinskyError.throwIfNeeded(FinskyHTTPResponse(statusCode: 403, body: Data(page.utf8)))
+        ) { XCTAssertEqual($0 as? FinskyError, .httpStatus(code: 403, body: String(page.prefix(200)))) }
+    }
+
+    func testUnreadableAnswerIsAFinskyError() async throws {
+        let transport = MockHTTPTransport()
+        await transport.enqueue(FinskyHTTPResponse(statusCode: 200, body: Data("<html>Sorry</html>".utf8)))
+        let client = FinskyClient(transport: transport, endpoints: .test)
+
+        do {
+            _ = try await client.latest(
+                packageName: "com.mojang.minecraftpe",
+                abi: "arm64-v8a",
+                credential: .fixture
+            )
+            XCTFail("Expected the lookup to fail.")
+        } catch let error as FinskyError {
+            guard case .invalidResponse = error else {
+                return XCTFail("\(error)")
+            }
+        }
+    }
+
+    func testFallbackCacheServerComesFromTheLinkAndKeepsItsSignature() throws {
+        let link = "https://rr1---sn-aaa-bbb.gvt1.com/play-apps-download-default/download/by-token/x"
+            + "?mh=k1&mm=31,29&mn=sn-aaa-bbb,sn-ccc&expire=1&sparams=expire,ip&signature=A%2Bb%3D.c_d"
+        let fallback = try XCTUnwrap(URL(string: link)?.finskyFallbackCacheServerURL)
+
+        XCTAssertEqual(fallback.absoluteString, link.replacingOccurrences(of: "sn-aaa-bbb.gvt1", with: "sn-ccc.gvt1"))
+        XCTAssertNil(URL(string: "https://rr1---sn-aaa-bbb.gvt1.com/x?mn=sn-aaa-bbb")?.finskyFallbackCacheServerURL)
+        XCTAssertNil(URL(string: "https://play.googleapis.com/download/by-token/x?mn=sn-a,sn-b")?.finskyFallbackCacheServerURL)
+    }
+
+    func testServerRetrievalFailureIsRecognisedInLatestError() async throws {
+        let body = try serverErrorResponse("Error retrieving information from server. DF-DFERH-01")
+
+        let transport = MockHTTPTransport()
+        for _ in 0..<3 {
+            await transport.enqueue(FinskyHTTPResponse(statusCode: 200, body: body))
+        }
+        let client = FinskyClient(transport: transport, endpoints: .test)
+
+        do {
+            _ = try await client.latest(packageName: "com.mojang.minecraftpe", abi: "arm64-v8a", credential: .fixture)
+            XCTFail("Expected the lookup to fail.")
+        } catch let error as FinskyError {
+            XCTAssertTrue(error.isServerRetrievalFailure, "\(error)")
+        }
+        XCTAssertFalse(FinskyError.httpStatus(code: 500, body: "try later").isServerRetrievalFailure)
     }
 
     func testCheckDownloadAccessMapsNoEntitlementToTypedError() async throws {
@@ -930,10 +1116,12 @@ private func deliveryResponse(
     split.id = splitID
     split.downloadURL = splitURL
     split.downloadSize = 5
+    split.sha256 = sha256Base64URL("split")
 
     var data = Finsky_DFE_AndroidAppDeliveryData()
     data.downloadURL = baseURL
     data.downloadSize = 4
+    data.sha256 = sha256Base64URL("base")
     data.gzippedDownloadURL = gzippedBaseURL
     data.gzippedDownloadSize = gzippedBaseSize
     data.downloadAuthCookie = [cookie]
@@ -1055,4 +1243,20 @@ private extension FinskyHTTPRequest {
             .filter { $0.name == name }
             .compactMap(\.value) ?? []
     }
+}
+
+private func serverErrorResponse(_ message: String) throws -> Data {
+    var commands = Finsky_DFE_ServerCommands()
+    commands.displayErrorMessage = message
+
+    var wrapper = Finsky_DFE_ResponseWrapper()
+    wrapper.commands = commands
+    return try wrapper.serializedData()
+}
+
+private func sha256Base64URL(_ text: String) -> String {
+    Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
 }

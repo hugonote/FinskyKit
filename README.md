@@ -293,7 +293,9 @@ public func download(
 ```
 
 Downloads delivery files to `outputDirectory`, decompressing gzipped delivery
-responses when needed.
+responses when needed, verifying SHA-256 checksums when provided by delivery
+metadata, reusing already-verified files on retry, and falling back to an
+alternate cache server if a redirected CDN stalls.
 
 ### FinskyDownloading
 
@@ -454,6 +456,10 @@ public enum FinskyError: Error, Sendable, Equatable {
 
 The enum conforms to `LocalizedError`, so UI code can use
 `error.localizedDescription`.
+
+HTTP errors extract Google Play's protobuf `displayErrorMessage` when present,
+and `error.isServerRetrievalFailure` reports `DF-DFERH-01` server retrieval
+failures.
 
 Entitlement-related HTTP bodies are mapped to:
 

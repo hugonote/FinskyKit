@@ -1,4 +1,5 @@
 import Foundation
+import SwiftProtobuf
 
 enum FinskyHeaders {
     static func authUserAgent(device: FinskyDeviceState) -> String {
@@ -152,5 +153,15 @@ extension JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return encoder
+    }
+}
+
+extension SwiftProtobuf.Message {
+    init(finskyBody body: Data) throws {
+        do {
+            try self.init(serializedBytes: body.finskyDecompressedIfGzipped())
+        } catch {
+            throw FinskyError.invalidResponse("Google Play sent an answer that could not be read (\(body.count) bytes).")
+        }
     }
 }

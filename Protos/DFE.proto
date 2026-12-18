@@ -112,6 +112,7 @@ message AndroidAppDeliveryData {
   optional string gzipped_download_url = 13;
   optional int64 gzipped_download_size = 14;
   repeated SplitDeliveryData split_delivery_data = 15;
+  optional string sha256 = 19;
 }
 
 message AppFileMetadata {
@@ -131,6 +132,7 @@ message SplitDeliveryData {
   optional string signature = 4;
   optional string download_url = 5;
   optional string gzipped_download_url = 6;
+  optional string sha256 = 9;
 }
 
 message HTTPCookie {

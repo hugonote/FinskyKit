@@ -56,7 +56,7 @@ struct FinskyBootstrapService: Sendable {
             headers: FinskyHeaders.dfeHeaders(credential: credential)
         )
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(statusCode: response.statusCode, body: response.utf8Body)
+        try FinskyError.throwIfNeeded(response)
     }
 
     private func fetchToc(credential: FinskyCredential) async throws -> Finsky_DFE_TocResponse {
@@ -69,11 +69,9 @@ struct FinskyBootstrapService: Sendable {
             )
         )
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(statusCode: response.statusCode, body: response.utf8Body)
+        try FinskyError.throwIfNeeded(response)
 
-        let wrapper = try Finsky_DFE_ResponseWrapper(
-            serializedBytes: response.body.finskyDecompressedIfGzipped()
-        )
+        let wrapper = try Finsky_DFE_ResponseWrapper(finskyBody: response.body)
         guard let toc = wrapper.payload?.tocResponse else {
             throw FinskyError.invalidResponse(
                 "Finsky response did not contain tocResponse. \(wrapper.finskyDiagnosticSummary)"
@@ -97,11 +95,9 @@ struct FinskyBootstrapService: Sendable {
             body: requestBody
         )
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(statusCode: response.statusCode, body: response.utf8Body)
+        try FinskyError.throwIfNeeded(response)
 
-        let wrapper = try Finsky_DFE_ResponseWrapper(
-            serializedBytes: response.body.finskyDecompressedIfGzipped()
-        )
+        let wrapper = try Finsky_DFE_ResponseWrapper(finskyBody: response.body)
         guard let token = wrapper.payload?.uploadDeviceConfigResponse?.uploadDeviceConfigToken,
               !token.isEmpty else {
             throw FinskyError.invalidResponse(
@@ -124,7 +120,7 @@ struct FinskyBootstrapService: Sendable {
             ])
         )
         let response = try await transport.send(request)
-        try FinskyError.throwIfNeeded(statusCode: response.statusCode, body: response.utf8Body)
+        try FinskyError.throwIfNeeded(response)
     }
 
     private func makeUploadDeviceConfigRequest(device: FinskyDeviceState) -> Finsky_DFE_UploadDeviceConfigRequest {
